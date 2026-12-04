@@ -16,6 +16,9 @@ DEVICE_ID = "244cab4195c7"
 ROME = ZoneInfo("Europe/Rome")
 GROWATT = "https://openapi.growatt.com/v1"
 FV = "fv.csv"
+FV_ORARIO = "fv_orario.csv"
+PDC_ORARIO = "pdc_orario.csv"
+COPERTURA = "copertura.csv"
 LETTURE = "letture.csv"
 GIORNALIERO = "giornaliero.csv"
 METEO_URL = (
@@ -76,6 +79,12 @@ def aggiorna_fv():
     if not os.environ.get("GROWATT_API_TOKEN", "").strip():
         print("Growatt: nessun token, salto il fotovoltaico")
         return
+    oggi = datetime.now(ROME).date()
+    ieri = (oggi - timedelta(days=1)).isoformat()
+    righe = {r["data"]: r for r in carica(FV)}
+    fv_ore = carica(FV_ORARIO)
+    if ieri in righe and any(r["data"] == ieri for r in fv_ore):
+        return  # gia' aggiornato oggi: non interrogo Growatt a ogni ora
     piante = growatt_get("/plant/list", {})
     if piante.get("error_code") not in (0, "0"):
         print("Growatt: errore elenco impianti:", json.dumps(piante)[:500])
@@ -85,8 +94,6 @@ def aggiorna_fv():
         print("Growatt: nessun impianto trovato")
         return
     plant_id = elenco[0]["plant_id"]
-    righe = {r["data"]: r for r in carica(FV)}
-    oggi = datetime.now(ROME).date()
     giorno = oggi - timedelta(days=60)
     while giorno < oggi:
         fine = min(giorno + timedelta(days=6), oggi - timedelta(days=1))
@@ -107,6 +114,70 @@ def aggiorna_fv():
         giorno = fine + timedelta(days=1)
     salva(FV, ["data", "fv_kwh"], [righe[k] for k in sorted(righe)])
     print(f"Growatt: impianto {plant_id}, giorni di produzione salvati: {len(righe)}")
+    # curva oraria di produzione di ieri (potenza ogni 5 minuti -> kWh per ora)
+    if not any(r["data"] == ieri for r in fv_ore):
+        r = growatt_get("/plant/power", {"plant_id": plant_id, "date": ieri})
+        if r.get("error_code") not in (0, "0"):
+            print("Growatt: errore curva oraria:", json.dumps(r)[:500])
+            return
+        punti = (r.get("data") or {}).get("powers") or []
+        per_ora = {}
+        for p in punti:
+            t = str(p.get("time", ""))
+            w = p.get("power")
+            if len(t) < 13 or w is None:
+                continue
+            per_ora.setdefault(int(t[11:13]), []).append(float(w))
+        if not per_ora:
+            print("Growatt: curva oraria vuota o in formato inatteso:", json.dumps(r)[:300])
+            return
+        for ora in range(24):
+            valori = per_ora.get(ora, [])
+            kwh = sum(valori) / len(valori) / 1000 if valori else 0.0
+            fv_ore.append({"data": ieri, "ora": ora, "fv_kwh": f"{kwh:.3f}"})
+        fv_ore.sort(key=lambda x: (x["data"], int(x["ora"])))
+        salva(FV_ORARIO, ["data", "ora", "fv_kwh"], fv_ore)
+        print(f"Growatt: curva oraria di {ieri} salvata")
+
+
+def calcola_orario(letture):
+    """Consumo PDC per ora, dalle letture orarie consecutive (scarta gli intervalli irregolari)."""
+    ore = {}
+    for a, b in zip(letture, letture[1:]):
+        ta = datetime.strptime(a["ora_utc"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        tb = datetime.strptime(b["ora_utc"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        durata = (tb - ta).total_seconds() / 3600
+        if not 0.5 <= durata <= 1.5:
+            continue
+        delta = float(b["totale_pdc_wh"]) - float(a["totale_pdc_wh"])
+        if delta < 0:
+            continue
+        loc = ta.astimezone(ROME)
+        chiave = (loc.strftime("%Y-%m-%d"), loc.hour)
+        ore[chiave] = round(delta / durata / 1000, 3)  # kWh riportati a un'ora piena
+    righe = [{"data": d, "ora": h, "pdc_kwh": f"{v:.3f}"} for (d, h), v in sorted(ore.items())]
+    salva(PDC_ORARIO, ["data", "ora", "pdc_kwh"], righe)
+
+
+def calcola_copertura():
+    """Per ogni giorno con dati orari completi: quanta parte del consumo PDC poteva coprire il fotovoltaico."""
+    pdc = {(r["data"], int(r["ora"])): float(r["pdc_kwh"]) for r in carica(PDC_ORARIO)}
+    fv = {(r["data"], int(r["ora"])): float(r["fv_kwh"]) for r in carica(FV_ORARIO)}
+    righe = []
+    for d in sorted({k[0] for k in fv}):
+        ore_pdc = [h for h in range(24) if (d, h) in pdc]
+        if len(ore_pdc) < 20:
+            continue  # troppe ore mancanti: giorno non affidabile
+        tot = sum(pdc[(d, h)] for h in ore_pdc)
+        coperto = sum(min(pdc[(d, h)], fv.get((d, h), 0.0)) for h in ore_pdc)
+        righe.append({
+            "data": d,
+            "pdc_kwh": f"{tot:.2f}",
+            "coperto_kwh": f"{coperto:.2f}",
+            "copertura_pct": round(coperto / tot * 100) if tot > 0 else "",
+            "ore_misurate": len(ore_pdc),
+        })
+    salva(COPERTURA, ["data", "pdc_kwh", "coperto_kwh", "copertura_pct", "ore_misurate"], righe)
 
 
 def main():
@@ -163,6 +234,8 @@ def main():
         fatti.add(data)
     giorni.sort(key=lambda g: g["data"])
     salva(GIORNALIERO, CAMPI_GIORNO, giorni)
+    calcola_orario(letture)
+    calcola_copertura()
     print(f"Lettura salvata: PDC {pdc:.0f} Wh, piano terra {pt:.0f} Wh; giorni calcolati: {len(giorni)}")
 
 
