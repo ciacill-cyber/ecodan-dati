@@ -14,6 +14,8 @@ from zoneinfo import ZoneInfo
 SERVER = "https://shelly-45-eu.shelly.cloud"
 DEVICE_ID = "244cab4195c7"
 ROME = ZoneInfo("Europe/Rome")
+GROWATT = "https://openapi.growatt.com/v1"
+FV = "fv.csv"
 LETTURE = "letture.csv"
 GIORNALIERO = "giornaliero.csv"
 METEO_URL = (
@@ -61,7 +63,57 @@ def salva(nome, campi, righe):
         w.writerows(righe)
 
 
+def growatt_get(path, params):
+    token = os.environ.get("GROWATT_API_TOKEN", "").strip()
+    url = GROWATT + path + "?" + urllib.parse.urlencode(params)
+    req = urllib.request.Request(url, headers={"token": token})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return json.load(r)
+
+
+def aggiorna_fv():
+    """Produzione fotovoltaica giornaliera degli ultimi 60 giorni (solo i giorni mancanti)."""
+    if not os.environ.get("GROWATT_API_TOKEN", "").strip():
+        print("Growatt: nessun token, salto il fotovoltaico")
+        return
+    piante = growatt_get("/plant/list", {})
+    if piante.get("error_code") not in (0, "0"):
+        print("Growatt: errore elenco impianti:", json.dumps(piante)[:500])
+        return
+    elenco = piante["data"]["plants"]
+    if not elenco:
+        print("Growatt: nessun impianto trovato")
+        return
+    plant_id = elenco[0]["plant_id"]
+    righe = {r["data"]: r for r in carica(FV)}
+    oggi = datetime.now(ROME).date()
+    giorno = oggi - timedelta(days=60)
+    while giorno < oggi:
+        fine = min(giorno + timedelta(days=6), oggi - timedelta(days=1))
+        mancano = any((giorno + timedelta(days=i)).isoformat() not in righe
+                      for i in range((fine - giorno).days + 1))
+        if mancano:
+            r = growatt_get("/plant/energy", {
+                "plant_id": plant_id, "start_date": giorno.isoformat(),
+                "end_date": fine.isoformat(), "time_unit": "day", "page": 1, "perpage": 100,
+            })
+            if r.get("error_code") not in (0, "0"):
+                print("Growatt: errore energia:", json.dumps(r)[:500])
+                return
+            for e in r["data"].get("energys", []):
+                d = str(e.get("date", ""))[:10]
+                if d and d < oggi.isoformat():
+                    righe[d] = {"data": d, "fv_kwh": e.get("energy")}
+        giorno = fine + timedelta(days=1)
+    salva(FV, ["data", "fv_kwh"], [righe[k] for k in sorted(righe)])
+    print(f"Growatt: impianto {plant_id}, giorni di produzione salvati: {len(righe)}")
+
+
 def main():
+    try:
+        aggiorna_fv()
+    except Exception as e:  # il fotovoltaico non deve bloccare la lettura dello Shelly
+        print("Growatt: errore", repr(e))
     ora = datetime.now(timezone.utc)
     pdc, pt = leggi_shelly()
     letture = carica(LETTURE)
