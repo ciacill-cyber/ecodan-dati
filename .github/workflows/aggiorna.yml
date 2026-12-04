@@ -1,0 +1,26 @@
+name: Aggiorna dati Ecodan
+
+on:
+  schedule:
+    - cron: "10 23 * * *"   # 00:10 ora italiana (01:10 con l'ora legale)
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  aggiorna:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Leggi Shelly e meteo
+        run: python3 aggiorna.py
+        env:
+          SHELLY_AUTH_KEY: ${{ secrets.SHELLY_AUTH_KEY }}
+      - name: Salva i dati
+        run: |
+          git config user.name "ecodan-bot"
+          git config user.email "ecodan-bot@users.noreply.github.com"
+          git add letture.csv giornaliero.csv
+          git diff --cached --quiet || git commit -m "Aggiornamento dati $(date -u +%F)"
+          git push
