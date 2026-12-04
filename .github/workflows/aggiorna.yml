@@ -2,11 +2,15 @@ name: Aggiorna dati Ecodan
 
 on:
   schedule:
-    - cron: "10 23 * * *"   # 00:10 ora italiana (01:10 con l'ora legale)
+    - cron: "10 * * * *"   # ogni ora, ai 10 minuti
   workflow_dispatch:
 
 permissions:
   contents: write
+
+concurrency:
+  group: aggiorna-dati
+  cancel-in-progress: false
 
 jobs:
   aggiorna:
@@ -22,7 +26,8 @@ jobs:
         run: |
           git config user.name "ecodan-bot"
           git config user.email "ecodan-bot@users.noreply.github.com"
-          git add letture.csv giornaliero.csv
-          if [ -f fv.csv ]; then git add fv.csv; fi
-          git diff --cached --quiet || git commit -m "Aggiornamento dati $(date -u +%F)"
+          git add letture.csv giornaliero.csv pdc_orario.csv copertura.csv
+          for f in fv.csv fv_orario.csv; do if [ -f "$f" ]; then git add "$f"; fi; done
+          git diff --cached --quiet || git commit -m "Aggiornamento dati $(date -u +%F\ %H:%M)"
+          git pull --rebase -X theirs
           git push
