@@ -141,20 +141,27 @@ def aggiorna_fv():
 
 
 def calcola_orario(letture):
-    """Consumo PDC per ora, dalle letture orarie consecutive (scarta gli intervalli irregolari)."""
+    """Consumo PDC per ora: l'energia tra due letture consecutive viene distribuita
+    sulle ore che l'intervallo attraversa, in proporzione al tempo (intervalli fino a 3 ore)."""
     ore = {}
     for a, b in zip(letture, letture[1:]):
         ta = datetime.strptime(a["ora_utc"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
         tb = datetime.strptime(b["ora_utc"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
-        durata = (tb - ta).total_seconds() / 3600
-        if not 0.5 <= durata <= 1.5:
+        durata = (tb - ta).total_seconds()
+        if durata <= 0 or durata > 3 * 3600:
             continue
         delta = float(b["totale_pdc_wh"]) - float(a["totale_pdc_wh"])
         if delta < 0:
             continue
-        loc = ta.astimezone(ROME)
-        chiave = (loc.strftime("%Y-%m-%d"), loc.hour)
-        ore[chiave] = round(delta / durata / 1000, 3)  # kWh riportati a un'ora piena
+        t = ta
+        while t < tb:
+            inizio_ora = t.replace(minute=0, second=0, microsecond=0)
+            fine = min(inizio_ora + timedelta(hours=1), tb)
+            quota = (fine - t).total_seconds() / durata
+            loc = inizio_ora.astimezone(ROME)
+            chiave = (loc.strftime("%Y-%m-%d"), loc.hour)
+            ore[chiave] = ore.get(chiave, 0.0) + delta * quota / 1000
+            t = fine
     righe = [{"data": d, "ora": h, "pdc_kwh": f"{v:.3f}"} for (d, h), v in sorted(ore.items())]
     salva(PDC_ORARIO, ["data", "ora", "pdc_kwh"], righe)
 
@@ -166,7 +173,7 @@ def calcola_copertura():
     righe = []
     for d in sorted({k[0] for k in fv}):
         ore_pdc = [h for h in range(24) if (d, h) in pdc]
-        if len(ore_pdc) < 20:
+        if len(ore_pdc) < 22:
             continue  # troppe ore mancanti: giorno non affidabile
         tot = sum(pdc[(d, h)] for h in ore_pdc)
         coperto = sum(min(pdc[(d, h)], fv.get((d, h), 0.0)) for h in ore_pdc)
