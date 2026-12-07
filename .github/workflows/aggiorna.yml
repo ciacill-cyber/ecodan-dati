@@ -2,7 +2,7 @@ name: Aggiorna dati Ecodan
 
 on:
   schedule:
-    - cron: "10 * * * *"   # ogni ora, ai 10 minuti
+    - cron: "2 * * * *"   # ogni ora: registra la potenza per ~50 minuti, poi aggiorna i dati
   workflow_dispatch:
 
 permissions:
@@ -15,8 +15,13 @@ concurrency:
 jobs:
   aggiorna:
     runs-on: ubuntu-latest
+    timeout-minutes: 70
     steps:
       - uses: actions/checkout@v4
+      - name: Registra la potenza ogni 30 secondi
+        run: python3 monitora.py
+        env:
+          SHELLY_AUTH_KEY: ${{ secrets.SHELLY_AUTH_KEY }}
       - name: Leggi Shelly e meteo
         run: python3 aggiorna.py
         env:
@@ -26,7 +31,7 @@ jobs:
         run: |
           git config user.name "ecodan-bot"
           git config user.email "ecodan-bot@users.noreply.github.com"
-          git add letture.csv giornaliero.csv pdc_orario.csv copertura.csv
+          git add letture.csv giornaliero.csv pdc_orario.csv copertura.csv accensioni.csv accensioni_orarie.csv potenza
           for f in fv.csv fv_orario.csv; do if [ -f "$f" ]; then git add "$f"; fi; done
           git diff --cached --quiet || git commit -m "Aggiornamento dati $(date -u +%F\ %H:%M)"
           git pull --rebase -X theirs
