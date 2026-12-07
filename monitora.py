@@ -23,7 +23,7 @@ SOGLIA_ON_W = 300          # sopra questa potenza il compressore è acceso (stan
 PAUSA_MIN_S = 120          # spegnimenti più brevi di 2 minuti non contano come nuova accensione
 MAX_BUCO_S = 15 * 60       # oltre 15 minuti senza dati non si deduce nulla
 INTERVALLO_S = 30
-DURATA_MAX_S = 50 * 60
+DURATA_MAX_S = 55 * 60
 
 
 def leggi():
@@ -40,8 +40,6 @@ def registra():
     ultimo = None
     while time.time() - inizio < DURATA_MAX_S:
         adesso = datetime.now(timezone.utc)
-        if adesso.astimezone(ROME).minute >= 57 and time.time() - inizio > 60:
-            break  # lascia spazio all'esecuzione dell'ora successiva
         try:
             aggiornato, potenza = leggi()
         except Exception as e:  # un errore di rete non deve fermare la registrazione
