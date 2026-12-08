@@ -2,7 +2,7 @@ name: Aggiorna dati Ecodan
 
 on:
   schedule:
-    - cron: "2 * * * *"   # ogni ora; se un'esecuzione è già in corso, la successiva aspetta in coda
+    - cron: "2 * * * *"
   workflow_dispatch:
 
 permissions:
@@ -15,23 +15,26 @@ concurrency:
 jobs:
   aggiorna:
     runs-on: ubuntu-latest
-    timeout-minutes: 350
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - name: Registra la potenza e aggiorna i dati ogni ora, per circa 5 ore e mezza
+      - name: Conta le accensioni
+        run: python3 monitora.py --solo-analisi
+      - name: Leggi Shelly, fotovoltaico e meteo
         env:
           SHELLY_AUTH_KEY: ${{ secrets.SHELLY_AUTH_KEY }}
           GROWATT_API_TOKEN: ${{ secrets.GROWATT_API_TOKEN }}
+        run: python3 aggiorna.py
+      - name: Salva i dati
         run: |
           git config user.name "ecodan-bot"
           git config user.email "ecodan-bot@users.noreply.github.com"
-          fine=$(( $(date +%s) + 330 * 60 ))
-          while [ "$(date +%s)" -lt "$fine" ]; do
-            python3 monitora.py || echo "monitora: errore"
-            python3 aggiorna.py || echo "aggiorna: errore"
-            git add letture.csv giornaliero.csv pdc_orario.csv copertura.csv accensioni.csv accensioni_orarie.csv potenza
-            for f in fv.csv fv_orario.csv; do if [ -f "$f" ]; then git add "$f"; fi; done
-            git diff --cached --quiet || git commit -m "Aggiornamento dati $(date -u +%F\ %H:%M)"
-            git pull --rebase -X theirs || echo "pull: errore"
-            git push || echo "push: errore"
+          git add letture.csv giornaliero.csv pdc_orario.csv copertura.csv accensioni.csv accensioni_orarie.csv
+          for f in fv.csv fv_orario.csv; do if [ -f "$f" ]; then git add "$f"; fi; done
+          git diff --cached --quiet && exit 0
+          git commit -m "Aggiornamento dati $(date -u +%F\ %H:%M)"
+          for i in 1 2 3 4 5; do
+            git pull --rebase -X theirs && git push && exit 0
+            sleep $(( RANDOM % 20 + 5 ))
           done
+          exit 1
