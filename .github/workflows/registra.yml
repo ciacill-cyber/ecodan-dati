@@ -1,0 +1,34 @@
+name: Registra potenza Ecodan
+
+on:
+  schedule:
+    - cron: "17 * * * *"   # ogni ora; ogni registrazione dura 100 minuti, così si sovrappongono e coprono i ritardi di GitHub
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  registra:
+    runs-on: ubuntu-latest
+    timeout-minutes: 115
+    steps:
+      - uses: actions/checkout@v4
+      - name: Registra la potenza ogni 30 secondi per 100 minuti
+        env:
+          SHELLY_AUTH_KEY: ${{ secrets.SHELLY_AUTH_KEY }}
+          MONITOR_MINUTI: "100"
+          RUN_ID: ${{ github.run_id }}
+        run: python3 monitora.py --solo-registrazione
+      - name: Salva la registrazione
+        run: |
+          git config user.name "ecodan-bot"
+          git config user.email "ecodan-bot@users.noreply.github.com"
+          git add potenza
+          git diff --cached --quiet && exit 0
+          git commit -m "Potenza, registrazione ${{ github.run_id }}"
+          for i in 1 2 3 4 5; do
+            git pull --rebase && git push && exit 0
+            sleep $(( RANDOM % 20 + 5 ))
+          done
+          exit 1
