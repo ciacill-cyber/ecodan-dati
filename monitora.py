@@ -1,4 +1,4 @@
-"""Legge la potenza della pompa di calore dallo Shelly ogni 30 secondi per quasi un'ora,
+"""Legge la potenza della pompa di calore dallo Shelly ogni 30 secondi (MONITOR_MINUTI minuti),
 poi conta le accensioni del compressore.
 
 potenza/AAAA-MM-GG.csv   -> potenza istantanea (una riga per ogni nuovo valore dello Shelly)
@@ -23,7 +23,8 @@ SOGLIA_ON_W = 300          # sopra questa potenza il compressore è acceso (stan
 PAUSA_MIN_S = 120          # spegnimenti più brevi di 2 minuti non contano come nuova accensione
 MAX_BUCO_S = 15 * 60       # oltre 15 minuti senza dati non si deduce nulla
 INTERVALLO_S = 30
-DURATA_MAX_S = 55 * 60
+DURATA_MAX_S = int(os.environ.get("MONITOR_MINUTI", "55")) * 60
+SUFFISSO = ("_r" + os.environ["RUN_ID"]) if os.environ.get("RUN_ID") else ""  # un file per esecuzione: niente conflitti tra registrazioni sovrapposte
 
 
 def leggi():
@@ -49,7 +50,7 @@ def registra():
         if aggiornato != ultimo:
             ultimo = aggiornato
             loc = adesso.astimezone(ROME)
-            nome = os.path.join(CARTELLA, loc.strftime("%Y-%m-%d") + ".csv")
+            nome = os.path.join(CARTELLA, loc.strftime("%Y-%m-%d") + SUFFISSO + ".csv")
             nuovo = not os.path.exists(nome)
             with open(nome, "a", newline="") as f:
                 w = csv.writer(f)
@@ -123,4 +124,5 @@ if __name__ == "__main__":
     import sys
     if "--solo-analisi" not in sys.argv:
         registra()
-    analizza()
+    if "--solo-registrazione" not in sys.argv:
+        analizza()
