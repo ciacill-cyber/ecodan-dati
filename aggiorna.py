@@ -148,7 +148,7 @@ def calcola_orario(letture):
         ta = datetime.strptime(a["ora_utc"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
         tb = datetime.strptime(b["ora_utc"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
         durata = (tb - ta).total_seconds()
-        if durata <= 0 or durata > 3 * 3600:
+        if durata <= 0 or durata > 6 * 3600:
             continue
         delta = float(b["totale_pdc_wh"]) - float(a["totale_pdc_wh"])
         if delta < 0:
