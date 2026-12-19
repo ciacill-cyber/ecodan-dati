@@ -5,6 +5,8 @@ giornaliero.csv -> consumo di ogni giorno (differenza tra due letture) + meteo B
 """
 import csv
 import json
+import random
+import time
 import os
 import urllib.parse
 import urllib.request
@@ -30,17 +32,29 @@ CAMPI_LETTURE = ["ora_utc", "data_locale", "totale_pdc_wh", "totale_pianoterra_w
 CAMPI_GIORNO = ["data", "pdc_kwh", "pianoterra_kwh", "giorni", "t_media", "t_min", "t_max"]
 
 
-def leggi_shelly():
+def leggi_shelly(tentativi=6):
+    """Legge i totali dallo Shelly Cloud. Il cloud accetta circa una richiesta al secondo per
+    account e le registrazioni della potenza ne fanno già una ogni 30 secondi: se risponde con
+    un errore (di solito "troppe richieste") si riprova qualche volta con una pausa."""
     key = os.environ["SHELLY_AUTH_KEY"]
     body = urllib.parse.urlencode({"auth_key": key}).encode()
-    req = urllib.request.Request(SERVER + "/device/all_status", data=body, method="POST")
-    with urllib.request.urlopen(req, timeout=30) as r:
-        dati = json.load(r)
-    if not dati.get("isok"):
-        raise SystemExit("Shelly ha risposto con un errore: " + json.dumps(dati.get("errors")))
-    stato = dati["data"]["devices_status"][DEVICE_ID]
-    em = stato["emeters"]
-    return float(em[0]["total"]), float(em[1]["total"])
+    ultimo = None
+    for n in range(tentativi):
+        if n:
+            time.sleep(5 + random.random() * 10)
+        try:
+            req = urllib.request.Request(SERVER + "/device/all_status", data=body, method="POST")
+            with urllib.request.urlopen(req, timeout=30) as r:
+                dati = json.load(r)
+            if not dati.get("isok"):
+                ultimo = "errore Shelly " + json.dumps(dati.get("errors"))
+                continue
+            em = dati["data"]["devices_status"][DEVICE_ID]["emeters"]
+            return float(em[0]["total"]), float(em[1]["total"])
+        except Exception as e:
+            ultimo = repr(e)
+    print("Shelly non raggiungibile dopo", tentativi, "tentativi:", ultimo)
+    return None
 
 
 def leggi_meteo():
@@ -193,7 +207,10 @@ def main():
     except Exception as e:  # il fotovoltaico non deve bloccare la lettura dello Shelly
         print("Growatt: errore", repr(e))
     ora = datetime.now(timezone.utc)
-    pdc, pt = leggi_shelly()
+    lettura = leggi_shelly()
+    if lettura is None:
+        return  # nessuna lettura in questo giro: si riprova all'ora successiva, senza segnalare errore
+    pdc, pt = lettura
     letture = carica(LETTURE)
     letture.append({
         "ora_utc": ora.strftime("%Y-%m-%dT%H:%M:%SZ"),
